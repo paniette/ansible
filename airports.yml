@@ -1,0 +1,49 @@
+---
+    # ansible-playbook airports.yml -i aeropuerto, -u vega -k
+    - name: Heartbeat des écrans aéroport Blagnac
+      hosts: aeropuerto
+      gather_facts: false
+      tasks:
+        - name: Ping et heartbeat des 5 écrans
+          ansible.builtin.raw: |
+            echo "Vérification 5 écrans aéroport Blagnac."
+            fail=0
+            fn() {
+              ip="$1"
+              uuid="$2"
+              echo "---- $uuid ($ip) ----"
+              if ping -c 2 -W 2 "$ip" | grep -q ", 0% packet loss"; then
+                if curl -fsS --max-time 10 "https://marv.vegafrance.eu/vega_authentication/check/device_configuration.jsonp/${uuid}"; then
+                  echo
+                  echo "OK $uuid $ip"
+                else
+                  echo
+                  echo "ECHEC $uuid $ip (curl)"
+                  fail=1
+                fi
+              else
+                echo "ECHEC $uuid $ip (ping)"
+                fail=1
+              fi
+            }
+            fn 192.168.11.249 MINI_PC_150m
+            fn 192.168.11.250 MINI_PC_arche1
+            fn 192.168.11.251 MINI_PC_arche2_wc
+            fn 192.168.11.252 MINI_PC_popup1_vdi
+            fn 192.168.11.253 MINI_PC_popup2_duty_free
+            echo "Vérification terminée."
+            if [ "$fail" -eq 0 ]; then echo "RESULT=OK"; else echo "RESULT=FAIL"; fi
+          register: rapport
+          changed_when: false
+          failed_when: false
+    
+        - name: Afficher le rapport
+          ansible.builtin.debug:
+            msg: "{{ (rapport.stdout | default(rapport.msg | default('pas de sortie'))).splitlines() }}"
+    
+        - name: Échec si un écran ne répond pas
+          ansible.builtin.assert:
+            that: "'RESULT=OK' in (rapport.stdout | default(''))"
+            fail_msg: "Au moins un écran Blagnac ne répond pas au ping ou au heartbeat."
+            success_msg: "Les 5 écrans Blagnac répondent."
+    
