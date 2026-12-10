@@ -29,7 +29,7 @@
 
     - name: Afficher identité et charge
       ansible.builtin.debug:
-        msg: "{{ identite.stdout_lines }}"
+        msg: "{{ (identite.stdout | default(identite.msg | default('pas de sortie'))).splitlines() }}"
 
     - name: Config et units
       ansible.builtin.shell: |
@@ -49,7 +49,7 @@
 
     - name: Afficher config et units
       ansible.builtin.debug:
-        msg: "{{ config.stdout_lines }}"
+        msg: "{{ (config.stdout | default(config.msg | default('pas de sortie'))).splitlines() }}"
 
     - name: Ligne de commande réelle
       ansible.builtin.shell: |
@@ -85,7 +85,7 @@
 
     - name: Afficher la ligne de commande
       ansible.builtin.debug:
-        msg: "{{ commande.stdout_lines }}"
+        msg: "{{ (commande.stdout | default(commande.msg | default('pas de sortie'))).splitlines() }}"
 
     - name: Écran (xrandr borné, DPMS)
       ansible.builtin.shell: |
@@ -102,7 +102,7 @@
 
     - name: Afficher l'écran
       ansible.builtin.debug:
-        msg: "{{ ecran.stdout_lines | default([ecran.msg | default('écran indisponible')]) }}"
+        msg: "{{ (ecran.stdout | default(ecran.msg | default('écran indisponible'))).splitlines() }}"
 
     - name: Journal, POWERON et plantages
       ansible.builtin.shell: |
@@ -130,7 +130,7 @@
 
     - name: Afficher le journal
       ansible.builtin.debug:
-        msg: "{{ journal.stdout_lines | default([journal.msg | default('journal indisponible, sudo requis')]) }}"
+        msg: "{{ (journal.stdout | default(journal.msg | default('journal indisponible, sudo requis'))).splitlines() }}"
 
     - name: Anciennes extinctions crontab
       ansible.builtin.shell: |
@@ -150,7 +150,7 @@
 
     - name: Afficher les extinctions
       ansible.builtin.debug:
-        msg: "{{ cron.stdout_lines | default([cron.msg | default('crontab indisponible, sudo requis')]) }}"
+        msg: "{{ (cron.stdout | default(cron.msg | default('crontab indisponible, sudo requis'))).splitlines() }}"
 
     - name: Squid actif ?
       ansible.builtin.command: systemctl is-active squid
@@ -202,4 +202,4 @@
     - name: Afficher le Zhora
       when: (squid.stdout | default('')) == "active"
       ansible.builtin.debug:
-        msg: "{{ zhora.stdout_lines | default([zhora.msg | default('zhora indisponible')]) }}"
+        msg: "{{ (zhora.stdout | default(zhora.msg | default('zhora indisponible'))).splitlines() }}"
