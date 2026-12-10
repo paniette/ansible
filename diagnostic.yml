@@ -1,0 +1,205 @@
+---
+# Diagnostic lecture seule. Ne redémarre rien.
+# ansible-playbook diagnostic.yml -i 192.168.44.46, -u vega -k -K
+- name: Diagnostic player ou Zhora
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Identité et charge
+      ansible.builtin.shell: |
+        set -o pipefail
+        hostname
+        uptime
+        free -h
+        echo "-- swap --"
+        if [ -r /proc/swaps ] && [ "$(awk 'NR>1 { c++ } END { print c+0 }' /proc/swaps)" -gt 0 ]; then
+          cat /proc/swaps
+          echo "SWAP=on"
+        else
+          echo "SWAP=off"
+        fi
+        df -hT -x tmpfs -x devtmpfs -x efivarfs
+        lspci 2>/dev/null | grep -Ei 'vga|3d|display' || echo "pas de GPU listé"
+        cat /proc/loadavg
+      args:
+        executable: /bin/bash
+      register: identite
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher identité et charge
+      ansible.builtin.debug:
+        msg: "{{ identite.stdout_lines }}"
+
+    - name: Config et units
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "-- units --"
+        systemctl list-units --all 'player@*' 'vegalauncher@*' --no-pager
+        systemctl list-unit-files --no-pager | grep -Ei 'player@|display.service|nodm|vegalauncher' || true
+        echo "-- /etc/default/player --"
+        if [ -r /etc/default/player ]; then cat /etc/default/player; else echo "absent ou illisible"; fi
+        echo "-- README MAC --"
+        sed -n 's/.*player@\([0-9a-fA-F]\{12\}\).*/\1/p' /home/vega/README.md 2>/dev/null | head -n 1
+      args:
+        executable: /bin/bash
+      register: config
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher config et units
+      ansible.builtin.debug:
+        msg: "{{ config.stdout_lines }}"
+
+    - name: Ligne de commande réelle
+      ansible.builtin.shell: |
+        set -o pipefail
+        unit=$(systemctl list-units --all 'vegalauncher@*' 'player@*' --state=active --no-legend --plain --no-pager | awk 'NR==1 { print $1 }')
+        echo "UNIT=${unit:-aucune}"
+        if [ -z "$unit" ]; then exit 0; fi
+        systemctl show "$unit" -p ActiveState -p SubState -p Result -p NRestarts -p ActiveEnterTimestamp --no-pager
+        pid=$(systemctl show "$unit" -p MainPID --value)
+        echo "MAINPID=$pid"
+        if [ -n "$pid" ] && [ "$pid" != 0 ] && [ -r "/proc/$pid/cmdline" ]; then
+          tr '\0' ' ' < "/proc/$pid/cmdline"; echo
+        else
+          echo "pas de processus principal"
+        fi
+        echo "-- renderer --"
+        pgrep -af 'vegalauncher --type=renderer|chromium --type=renderer' || echo "aucun renderer"
+        if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q -- '--disable-accelerated-video-decode'; then
+          echo "DECODE_MATERIEL=non"
+        else
+          echo "DECODE_MATERIEL=oui"
+        fi
+        if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q -- '--url='; then
+          echo "LANCEMENT=url (POWERON/POWEROFF non recopiés par vegalauncher)"
+        elif tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q -- '--mac='; then
+          echo "LANCEMENT=mac (essaie vpn, puis eu, puis zhora)"
+        fi
+      args:
+        executable: /bin/bash
+      register: commande
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher la ligne de commande
+      ansible.builtin.debug:
+        msg: "{{ commande.stdout_lines }}"
+
+    - name: Écran (xrandr borné, DPMS)
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "-- xrandr (8 s max) --"
+        DISPLAY=:0 timeout 8 xrandr --query || echo "xrandr sans réponse"
+        echo "-- DPMS --"
+        DISPLAY=:0 xset q 2>/dev/null | awk '/DPMS|Monitor is|Standby/'
+      args:
+        executable: /bin/bash
+      register: ecran
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher l'écran
+      ansible.builtin.debug:
+        msg: "{{ ecran.stdout_lines }}"
+
+    - name: Journal, POWERON et plantages
+      ansible.builtin.shell: |
+        set -o pipefail
+        unit=$(systemctl list-units --all 'vegalauncher@*' 'player@*' --state=active --no-legend --plain --no-pager | awk 'NR==1 { print $1 }')
+        echo "UNIT=${unit:-aucune}"
+        if [ -n "$unit" ]; then
+          echo "-- dernière ligne --"
+          journalctl -u "$unit" -n 1 --no-pager
+          echo "-- dernier POWERON ou POWEROFF --"
+          journalctl -u "$unit" -n 200 --no-pager | grep -E 'POWERON$|POWEROFF$' | tail -n 3
+          echo "-- morts récentes --"
+          journalctl -u "$unit" --since "24 hours ago" --no-pager | grep -E 'FATAL|Main process exited|Started ' | tail -n 8
+        fi
+        echo "-- noyau --"
+        dmesg -T 2>/dev/null | grep 'traps:' | tail -n 5 || echo "dmesg illisible"
+        echo "-- player-watch --"
+        if [ -r /var/log/player-watch.log ]; then tail -n 8 /var/log/player-watch.log; else echo "pas de journal player-watch"; fi
+      args:
+        executable: /bin/bash
+      register: journal
+      become: true
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher le journal
+      ansible.builtin.debug:
+        msg: "{{ journal.stdout_lines }}"
+
+    - name: Anciennes extinctions crontab
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "-- crontab vega --"
+        crontab -l 2>&1 || true
+        echo "-- crontab root et /etc --"
+        { crontab -l; grep -vE '^[[:space:]]*(#|$)' /etc/crontab /etc/cron.d/* 2>/dev/null; } \
+          | grep -nE 'shutdown|poweroff|halt|rtcwake|screenstop|screenstart' \
+          || echo "aucune extinction crontab"
+      args:
+        executable: /bin/bash
+      register: cron
+      become: true
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher les extinctions
+      ansible.builtin.debug:
+        msg: "{{ cron.stdout_lines }}"
+
+    - name: Squid actif ?
+      ansible.builtin.command: systemctl is-active squid
+      register: squid
+      changed_when: false
+      failed_when: false
+
+    - name: Cache Squid et baux sh ho
+      when: squid.stdout == "active"
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "ZHORA=oui"
+        ss -lnt | grep -E ':3128|:3129' || true
+        echo "-- sh ho --"
+        if [ -r /var/lib/misc/dnsmasq.leases ]; then
+          while read -r exp mac ip name _; do
+            [ -n "$exp" ] || continue
+            when=$(date -d "@$exp" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '%s' "$exp")
+            printf '%s  %s  %s  %s\n' "$when" "$ip" "$mac" "$name"
+          done < /var/lib/misc/dnsmasq.leases
+        elif [ -x /home/vega/ho ]; then
+          sh /home/vega/ho
+        fi
+        echo "-- cache --"
+        du -sh /var/spool/squid 2>/dev/null || true
+        if [ -r /var/log/squid/access.log ]; then
+          awk '
+            {
+              code=$4; sub(/\/.*/, "", code); url=$7
+              if (url ~ /getNewPlaylist/) next
+              if (url ~ /\.(mp4|webm|jpg|jpeg|png|gif|webp|css|js)(\?|$)/ && code == "TCP_MEM_HIT") mem++
+            }
+            END {
+              printf "MEDIA_TCP_MEM_HIT=%d\n", mem+0
+              if (mem+0 > 0) print "CACHE=ok"
+              else print "CACHE=probleme (aucun media TCP_MEM_HIT récent)"
+            }
+          ' /var/log/squid/access.log
+        else
+          echo "CACHE=probleme (access.log illisible)"
+        fi
+      args:
+        executable: /bin/bash
+      register: zhora
+      become: true
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher le Zhora
+      when: squid.stdout == "active"
+      ansible.builtin.debug:
+        msg: "{{ zhora.stdout_lines }}"
