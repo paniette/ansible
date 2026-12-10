@@ -102,7 +102,7 @@
 
     - name: Afficher l'écran
       ansible.builtin.debug:
-        msg: "{{ ecran.stdout_lines }}"
+        msg: "{{ ecran.stdout_lines | default([ecran.msg | default('écran indisponible')]) }}"
 
     - name: Journal, POWERON et plantages
       ansible.builtin.shell: |
@@ -130,7 +130,7 @@
 
     - name: Afficher le journal
       ansible.builtin.debug:
-        msg: "{{ journal.stdout_lines }}"
+        msg: "{{ journal.stdout_lines | default([journal.msg | default('journal indisponible, sudo requis')]) }}"
 
     - name: Anciennes extinctions crontab
       ansible.builtin.shell: |
@@ -150,7 +150,7 @@
 
     - name: Afficher les extinctions
       ansible.builtin.debug:
-        msg: "{{ cron.stdout_lines }}"
+        msg: "{{ cron.stdout_lines | default([cron.msg | default('crontab indisponible, sudo requis')]) }}"
 
     - name: Squid actif ?
       ansible.builtin.command: systemctl is-active squid
@@ -159,7 +159,7 @@
       failed_when: false
 
     - name: Cache Squid et baux sh ho
-      when: squid.stdout == "active"
+      when: (squid.stdout | default('')) == "active"
       ansible.builtin.shell: |
         set -o pipefail
         echo "ZHORA=oui"
@@ -200,6 +200,6 @@
       failed_when: false
 
     - name: Afficher le Zhora
-      when: squid.stdout == "active"
+      when: (squid.stdout | default('')) == "active"
       ansible.builtin.debug:
-        msg: "{{ zhora.stdout_lines }}"
+        msg: "{{ zhora.stdout_lines | default([zhora.msg | default('zhora indisponible')]) }}"
